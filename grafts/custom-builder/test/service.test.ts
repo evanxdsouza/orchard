@@ -372,15 +372,48 @@ test('the buildctl invocation pushes the stage image, passes args and routes sec
 });
 
 test('the shell wrapper expands only secret references and neutralises everything else', () => {
-  const script = shellScript([
-    'build',
-    "name=it's $HOME `id`",
-    'build-arg:TOKEN=$ORCHARD_SECRET_0',
-    'x=a"b$ORCHARD_SECRET_1c'
-  ]);
+  const script = shellScript(
+    [
+      'build',
+      "name=it's $HOME `id`",
+      'build-arg:TOKEN=$ORCHARD_SECRET_0',
+      'x=a"b$ORCHARD_SECRET_1c'
+    ],
+    [2]
+  );
   assert.ok(script.startsWith('exec buildctl '));
   const out = execFileSync('sh', ['-c', script.replace('exec buildctl', 'exec printf "%s|"')], {
     env: { PATH: process.env.PATH ?? '', ORCHARD_SECRET_0: 'p"w d$x', ORCHARD_SECRET_1: 'S' }
   }).toString();
-  assert.equal(out, 'build|name=it\'s $HOME `id`|build-arg:TOKEN=p"w d$x|x=a"bSc|');
+  assert.equal(out, 'build|name=it\'s $HOME `id`|build-arg:TOKEN=p"w d$x|x=a"b$ORCHARD_SECRET_1c|');
+});
+
+test('an ordinary ARG value cannot expand a secret reference', () => {
+  const { args, env, secretArgIndexes } = buildctlInvocation({
+    runtimeDir: '/run',
+    contextDir: '/ctx',
+    dockerfileDir: '/stage',
+    dockerConfigDir: '/docker',
+    metadataFile: '/meta.json',
+    spec: {
+      stage: 1,
+      label: 'b',
+      cacheRepo: 'orchard/cache',
+      cacheTag: 's-k',
+      deps: {},
+      platform: null,
+      timeoutMs: 1,
+      registryHost: 'reg:5000'
+    },
+    plainHttp: false,
+    envVars: { PUBLIC: '$ORCHARD_SECRET_0', TOKEN: 'hunter2' },
+    secretKeys: ['TOKEN']
+  });
+  const script = shellScript(args, secretArgIndexes).replace('exec buildctl', 'exec printf "%s|"');
+  const out = execFileSync('sh', ['-c', script], {
+    env: { PATH: process.env.PATH ?? '', ...env }
+  }).toString();
+  assert.ok(out.includes('build-arg:PUBLIC=$ORCHARD_SECRET_0|'));
+  assert.ok(out.includes('build-arg:TOKEN=hunter2|'));
+  assert.ok(!out.includes('build-arg:PUBLIC=hunter2|'));
 });

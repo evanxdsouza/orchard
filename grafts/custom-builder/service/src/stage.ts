@@ -42,9 +42,10 @@ export function stageImage(spec: StageSpec): string {
 
 const SECRET_REF = /\$ORCHARD_SECRET_\d+/g;
 
-export function shellScript(args: string[]): string {
-  const quote = (arg: string): string => {
-    const refs = arg.match(SECRET_REF);
+export function shellScript(args: string[], secretArgIndexes: readonly number[] = []): string {
+  const secretArgs = new Set(secretArgIndexes);
+  const quote = (arg: string, index: number): string => {
+    const refs = secretArgs.has(index) ? arg.match(SECRET_REF) : null;
     if (!refs) return `'${arg.replace(/'/g, `'\\''`)}'`;
     const parts = arg.split(SECRET_REF).map((part) => part.replace(/(["\\$`])/g, '\\$1'));
     return `"${parts.map((part, i) => part + (refs[i] ? `\${${refs[i].slice(1)}}` : '')).join('')}"`;
@@ -62,8 +63,9 @@ export function buildctlInvocation(input: {
   plainHttp: boolean;
   envVars: Record<string, string>;
   secretKeys: string[];
-}): { args: string[]; env: Record<string, string> } {
+}): { args: string[]; env: Record<string, string>; secretArgIndexes: number[] } {
   const { spec } = input;
+  const secretArgIndexes: number[] = [];
   const args = [
     ...buildctlBase(input.runtimeDir),
     'build',
@@ -84,6 +86,7 @@ export function buildctlInvocation(input: {
     if (secrets.has(key)) {
       const index = input.secretKeys.indexOf(key);
       args.push('--opt', `build-arg:${key}=$ORCHARD_SECRET_${index}`);
+      secretArgIndexes.push(args.length - 1);
     } else {
       args.push('--opt', `build-arg:${key}=${value}`);
     }
@@ -104,7 +107,7 @@ export function buildctlInvocation(input: {
     input.metadataFile
   );
   env.DOCKER_CONFIG = input.dockerConfigDir;
-  return { args, env };
+  return { args, env, secretArgIndexes };
 }
 
 export class BuildctlRunner implements StageRunner {
@@ -122,7 +125,7 @@ export class BuildctlRunner implements StageRunner {
     });
     await writeFile(join(stageDir, 'Dockerfile'), dockerfile);
     const metadataFile = join(stageDir, 'metadata.json');
-    const { args, env } = buildctlInvocation({
+    const { args, env, secretArgIndexes } = buildctlInvocation({
       runtimeDir: this.runtimeDir,
       contextDir: session.contextDir,
       dockerfileDir: stageDir,
@@ -142,7 +145,7 @@ export class BuildctlRunner implements StageRunner {
       }
     };
     const code = await new Promise<number | null>((resolve, reject) => {
-      const child = spawn('sh', ['-c', shellScript(args)], {
+      const child = spawn('sh', ['-c', shellScript(args, secretArgIndexes)], {
         env: { ...process.env, ...env },
         stdio: ['ignore', 'ignore', 'pipe'],
         signal: input.signal
