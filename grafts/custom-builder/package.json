@@ -1,0 +1,26 @@
+{
+  "name": "@grafts/custom-builder",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build": "graft build",
+    "pack": "graft pack",
+    "dev": "graft dev",
+    "test": "node --import tsx --test 'test/*.test.ts'",
+    "build:service": "node service/build.mjs"
+  },
+  "dependencies": {
+    "@orchardlabs/graft-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.9",
+    "@nestjs/common": "^11.2.3",
+    "@nestjs/core": "^11.2.3",
+    "@types/node": "^20.11.0",
+    "reflect-metadata": "^0.2.1",
+    "rxjs": "^7.8.1",
+    "tsx": "^4.20.6"
+  }
+}

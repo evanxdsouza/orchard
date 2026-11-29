@@ -537,6 +537,34 @@ importers:
         specifier: ^5.57.0
         version: 5.57.0
 
+  grafts/custom-builder:
+    dependencies:
+      '@orchardlabs/graft-sdk':
+        specifier: workspace:*
+        version: link:../../packages/graft-sdk
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.5.9
+        version: 0.5.9
+      '@nestjs/common':
+        specifier: ^11.2.3
+        version: 11.2.3(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@nestjs/core':
+        specifier: ^11.2.3
+        version: 11.2.3(@nestjs/common@11.2.3(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/platform-express@11.2.3)(@nestjs/websockets@11.2.3)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@types/node':
+        specifier: ^20.11.0
+        version: 20.19.24
+      reflect-metadata:
+        specifier: ^0.2.1
+        version: 0.2.2
+      rxjs:
+        specifier: ^7.8.1
+        version: 7.8.2
+      tsx:
+        specifier: ^4.20.6
+        version: 4.20.6
+
   grafts/forum:
     dependencies:
       '@orchardlabs/graft-sdk':
