@@ -3,6 +3,7 @@ import { Scope } from '@nestjs/common';
 import { ApplyDoorV1 } from './apply.door';
 import { AuditDoorV1 } from './audit.door';
 import { AuthDoorV1 } from './auth.door';
+import { BuildDoorV1 } from './build.door';
 import { ContextDoorV1 } from './context.door';
 import { DbDoorV1 } from './db.door';
 import { doorToken, type DoorMeta } from './door';
@@ -42,7 +43,8 @@ export const DOOR_CLASSES: DoorClass[] = [
   RateLimitDoorV1,
   MetricsDoorV1,
   GitHubDoorV1,
-  StorageDoorV1
+  StorageDoorV1,
+  BuildDoorV1
 ];
 
 export function doorProviders(): Provider[] {

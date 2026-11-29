@@ -204,7 +204,8 @@ const DOOR_CAPABILITY = {
   rateLimit: 'rateLimit',
   metrics: 'metrics',
   github: 'github',
-  storage: 'storage'
+  storage: 'storage',
+  build: 'build'
 };
 
 function signingKey(options) {
