@@ -10,9 +10,5 @@
     "noEmit": true,
     "verbatimModuleSyntax": false
   },
-  "include": [
-    "server/src",
-    "service/src",
-    "test"
-  ]
+  "include": ["server/src", "service/src", "test"]
 }

@@ -12,6 +12,7 @@
     "build:service": "node service/build.mjs"
   },
   "dependencies": {
+    "@kubernetes/client-node": "^0.21.0",
     "@orchardlabs/graft-sdk": "workspace:*"
   },
   "devDependencies": {

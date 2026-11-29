@@ -16,6 +16,7 @@ export interface PipelineDeps {
   sessions: SessionStore;
   settings: BuilderSettings;
   stageGate?: Pick<Semaphore, 'run'>;
+  argHmacKey: () => Promise<string>;
   retryDelayMs?: number;
 }
 
@@ -40,17 +41,16 @@ const sleep = (ms: number, signal: AbortSignal) =>
     );
   });
 
-function stageKey(
-  stage: Stage,
-  inputs: {
-    scope: string;
-    baseKey: string | null;
-    depKeys: string[];
-    contextHash: string | null;
-    args: unknown;
-    platform: string | null;
-  }
-): string {
+export interface StageKeyInput {
+  scope: string;
+  baseKey: string | null;
+  depKeys: string[];
+  contextHash: string | null;
+  args: unknown;
+  platform: string | null;
+}
+
+export function stageKey(stage: Stage, inputs: StageKeyInput): string {
   return sha({
     scope: inputs.scope,
     base: inputs.baseKey ?? stage.base,
@@ -87,11 +87,13 @@ export async function runPipeline(ctx: BuildContext, deps: PipelineDeps): Promis
 
   const secretKeys = new Set(ctx.config.secretEnvKeys);
   const injectArgs = Object.keys(ctx.config.envVars).filter((key) => !secretKeys.has(key));
-  const argHmacKey = `${ctx.registry.password}\0${ctx.cacheScope}`;
+  const scopedArgHmacKey = createHmac('sha256', await deps.argHmacKey())
+    .update(ctx.cacheScope)
+    .digest();
   const argValue = (name: string, globals: Record<string, string>): string => {
     const value = ctx.config.envVars[name] ?? globals[name] ?? '';
     return secretKeys.has(name)
-      ? createHmac('sha256', argHmacKey).update(value).digest('hex')
+      ? createHmac('sha256', scopedArgHmacKey).update(value).digest('hex')
       : value;
   };
   const registryAccess = {

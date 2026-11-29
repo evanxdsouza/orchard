@@ -1,5 +1,6 @@
 import type { BuildContext, BuildHandler, DbDoor } from '@orchardlabs/graft-sdk/server';
 import { CustomBuilderUnavailableError } from '@orchardlabs/graft-sdk/server';
+import { BuildArgHmacKey } from './arg-key';
 import { HttpBackend, type BuilderBackend } from './backend';
 import { PgLayerIndex, StageCache, evict, type LayerIndex } from './cache';
 import { runPipeline } from './pipeline';
@@ -17,6 +18,7 @@ export interface HandlerDeps {
   clientFor?: (registry: BuildContext['registry']) => RegistryClient;
   sessions?: SessionStore;
   index?: LayerIndex;
+  argHmacKey?: () => Promise<string>;
   evictEveryMs?: number;
   retryDelayMs?: number;
 }
@@ -28,7 +30,11 @@ export class CustomBuildHandler implements BuildHandler {
 
   private readonly stages = new Semaphore(4);
 
-  constructor(private readonly deps: HandlerDeps) {}
+  private readonly buildArgKey: BuildArgHmacKey;
+
+  constructor(private readonly deps: HandlerDeps) {
+    this.buildArgKey = new BuildArgHmacKey(deps.db);
+  }
 
   async tryBuild(ctx: BuildContext): Promise<string> {
     const settings = this.deps.settings();
@@ -53,6 +59,7 @@ export class CustomBuildHandler implements BuildHandler {
           sessions: this.deps.sessions ?? new PgSessionStore(this.deps.db),
           settings,
           stageGate: this.stages,
+          argHmacKey: this.deps.argHmacKey ?? (() => this.buildArgKey.get()),
           retryDelayMs: this.deps.retryDelayMs
         })
       );

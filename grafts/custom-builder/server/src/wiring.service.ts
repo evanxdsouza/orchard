@@ -7,7 +7,7 @@ import {
   type KubeDoor,
   type SettingsDoor
 } from '@orchardlabs/graft-sdk/server';
-import { builderManifests } from './deployment';
+import { builderManifests, deleteBuilderResources, readBuilderEgress } from './deployment';
 import { CustomBuildHandler } from './handler';
 import { PgSessionStore } from './sessions';
 import { readSettings, type BuilderSettings } from './settings';
@@ -19,6 +19,7 @@ export class BuilderWiring implements OnModuleInit, OnModuleDestroy {
   private unregister: (() => void) | null = null;
   private timer: NodeJS.Timeout | null = null;
   private appliedKey = '';
+  private managedNamespace: string | null = null;
   private reconciling = false;
   private lastWarning = '';
   private readonly handler: CustomBuildHandler;
@@ -89,12 +90,27 @@ export class BuilderWiring implements OnModuleInit, OnModuleDestroy {
 
   private async reconcile(settings: BuilderSettings): Promise<void> {
     if (this.reconciling || !this.kube.isLeader()) return;
-    if (!this.serving(settings) || settings.mode !== 'deployment' || !settings.image) return;
-    const manifests = builderManifests(settings);
-    const key = JSON.stringify(manifests);
-    if (key === this.appliedKey) return;
+    const deploy =
+      this.serving(settings) && settings.mode === 'deployment' && Boolean(settings.image);
+    if (!deploy && !this.managedNamespace) return;
     this.reconciling = true;
     try {
+      if (!deploy) {
+        const namespace = this.managedNamespace!;
+        await deleteBuilderResources(this.kube.kc, namespace);
+        this.managedNamespace = null;
+        this.appliedKey = '';
+        this.lastWarning = '';
+        return;
+      }
+      const egress = await readBuilderEgress(this.kube.kc, settings.namespace);
+      const manifests = builderManifests(settings, egress);
+      const key = JSON.stringify(manifests);
+      if (key === this.appliedKey) {
+        this.lastWarning = '';
+        return;
+      }
+      this.managedNamespace = settings.namespace;
       for (const manifest of manifests) {
         await this.apply.serverSideApply(manifest as { apiVersion?: string; kind?: string });
       }

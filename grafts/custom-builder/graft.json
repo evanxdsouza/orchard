@@ -133,21 +133,8 @@
           "key": "runtimeClass",
           "type": "string",
           "label": "Runtime class",
-          "help": "RuntimeClass the builder pods run under, matching the chart's builderSandbox.runtimeClassName. The builder runs untrusted Dockerfiles, so leave it set; empty runs on the node runtime.",
-          "default": "kata"
-        },
-        {
-          "key": "registryNamespace",
-          "type": "string",
-          "label": "Registry namespace",
-          "help": "Namespace of the in-cluster registry the builder may push to. Egress to it is limited to the port below.",
-          "default": "orchard"
-        },
-        {
-          "key": "registryPort",
-          "type": "number",
-          "label": "Registry port",
-          "default": 5000
+          "help": "RuntimeClass the builder pods run under. Defaults to BUILDER_RUNTIME_CLASS, which the chart sets when builderSandbox is enabled; empty runs on the node runtime.",
+          "default": ""
         }
       ]
     }

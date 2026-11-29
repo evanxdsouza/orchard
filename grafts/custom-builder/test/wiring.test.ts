@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { AppsV1Api, CoreV1Api, NetworkingV1Api } from '@kubernetes/client-node';
 import { CustomBuilderUnavailableError, type BuildHandler } from '@orchardlabs/graft-sdk/server';
 import { builderManifests } from '../server/src/deployment';
 import { CustomBuildHandler } from '../server/src/handler';
@@ -19,10 +20,51 @@ function fakeSettings(values: Record<string, string | null>, flags: Record<strin
   };
 }
 
-function wiring(settings: ReturnType<typeof fakeSettings>, leader = true) {
+function wiring(
+  settings: ReturnType<typeof fakeSettings>,
+  leader = true,
+  cluster: { egress?: unknown[]; readError?: unknown } = {}
+) {
   const registered: BuildHandler[] = [];
   let unregistered = 0;
   const applied: unknown[] = [];
+  const deleted: string[] = [];
+  const policyReads: { name: string; namespace: string }[] = [];
+  const kc = {
+    makeApiClient(api: unknown) {
+      if (api === NetworkingV1Api) {
+        return {
+          readNamespacedNetworkPolicy: async (name: string, namespace: string) => {
+            policyReads.push({ name, namespace });
+            if (cluster.readError) throw cluster.readError;
+            if (!cluster.egress) throw { response: { statusCode: 404 } };
+            return { body: { spec: { egress: cluster.egress } } };
+          },
+          deleteNamespacedNetworkPolicy: async (name: string, namespace: string) => {
+            deleted.push(`NetworkPolicy/${name}/${namespace}`);
+          }
+        };
+      }
+      if (api === AppsV1Api) {
+        return {
+          deleteNamespacedDeployment: async (name: string, namespace: string) => {
+            deleted.push(`Deployment/${name}/${namespace}`);
+          }
+        };
+      }
+      if (api === CoreV1Api) {
+        return {
+          deleteNamespacedService: async (name: string, namespace: string) => {
+            deleted.push(`Service/${name}/${namespace}`);
+          },
+          deleteNamespacedSecret: async (name: string, namespace: string) => {
+            deleted.push(`Secret/${name}/${namespace}`);
+          }
+        };
+      }
+      throw new Error('unexpected Kubernetes API');
+    }
+  };
   const instance = new BuilderWiring(
     {
       registerBuilder: (h: BuildHandler) => {
@@ -34,14 +76,14 @@ function wiring(settings: ReturnType<typeof fakeSettings>, leader = true) {
     },
     settings as any,
     { query: async () => ({ rows: [], rowCount: 0 }) } as any,
-    { isLeader: () => leader, onLeaderAcquired: () => {} } as any,
+    { kc, isLeader: () => leader, onLeaderAcquired: () => {} } as any,
     {
       serverSideApply: async (m: unknown) => {
         applied.push(m);
       }
     } as any
   );
-  return { instance, registered, applied, unregistered: () => unregistered };
+  return { instance, registered, applied, deleted, policyReads, unregistered: () => unregistered };
 }
 
 const tick = (w: ReturnType<typeof wiring>) => (w.instance as any).tick();
@@ -130,6 +172,84 @@ test('a failed apply is retried on the next tick until it succeeds, then not rep
   w.instance.onModuleDestroy();
 });
 
+test('the live builder NetworkPolicy supplies egress verbatim', async () => {
+  const egress = [
+    {
+      to: [{ ipBlock: { cidr: '0.0.0.0/0', except: ['203.0.113.10/32'] } }],
+      ports: [{ port: 443, protocol: 'TCP' }]
+    },
+    {
+      to: [
+        {
+          namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'harbor' } },
+          podSelector: { matchLabels: { component: 'core' } }
+        }
+      ],
+      ports: [
+        { port: 80, protocol: 'TCP' },
+        { port: 8080, protocol: 'TCP' }
+      ]
+    },
+    {
+      to: [
+        {
+          namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'orchard-r2-proxy' } },
+          podSelector: { matchLabels: { 'app.kubernetes.io/name': 'r2-proxy' } }
+        }
+      ],
+      ports: [{ port: 9000, protocol: 'TCP' }]
+    }
+  ];
+  const values = { mode: 'deployment', image: 'builder:1', authToken: 'tok' };
+  const w = wiring(fakeSettings(values, { enabled: true }), true, { egress });
+  await w.instance.onModuleInit();
+  await settle();
+  assert.deepEqual(w.policyReads[0], {
+    name: 'builder-network-policy',
+    namespace: 'orchard-builders'
+  });
+  const policy = w.applied.find((m) => (m as any).kind === 'NetworkPolicy') as any;
+  assert.deepEqual(policy.spec.egress, egress);
+  w.instance.onModuleDestroy();
+});
+
+test('a policy read failure does not apply the fallback egress', async () => {
+  const values = { mode: 'deployment', image: 'builder:1', authToken: 'tok' };
+  const w = wiring(fakeSettings(values, { enabled: true }), true, {
+    readError: { response: { statusCode: 500 } }
+  });
+  await w.instance.onModuleInit();
+  await settle();
+  assert.equal(w.applied.length, 0);
+  w.instance.onModuleDestroy();
+});
+
+test('disabling or leaving deployment mode tears down the managed objects once', async () => {
+  for (const transition of ['disabled', 'external']) {
+    const values = { mode: 'deployment', image: 'builder:1', authToken: 'tok' };
+    const flags = { enabled: true };
+    const w = wiring(fakeSettings(values, flags));
+    await w.instance.onModuleInit();
+    await settle();
+    assert.equal(w.applied.length, 4);
+    if (transition === 'disabled') flags.enabled = false;
+    else values.mode = 'external';
+    tick(w);
+    await settle();
+    assert.deepEqual(w.deleted, [
+      'Deployment/orchard-custom-builder/orchard-builders',
+      'Service/orchard-custom-builder/orchard-builders',
+      'Secret/orchard-custom-builder/orchard-builders',
+      'NetworkPolicy/orchard-custom-builder/orchard-builders'
+    ]);
+    tick(w);
+    await settle();
+    assert.equal(w.deleted.length, 4);
+    w.instance.onModuleDestroy();
+    assert.equal(w.deleted.length, 4);
+  }
+});
+
 test('settings defaults, deployment endpoint derivation and bounds', () => {
   const s = readSettings(
     fakeSettings(
@@ -148,6 +268,40 @@ test('settings defaults, deployment endpoint derivation and bounds', () => {
   );
   assert.equal(external.endpoint, 'http://x');
   assert.equal(readSettings(fakeSettings({ mode: 'external' }, {}) as any).endpoint, '');
+});
+
+test('runtime class and server namespace follow core environment precedence', () => {
+  const values = () => fakeSettings({ image: 'builder:1', authToken: 'tok' }, { enabled: true });
+  const chart = readSettings(values() as any, {
+    BUILDER_RUNTIME_CLASS: 'kata',
+    ORCHARD_SERVER_NAMESPACE: 'orchard-server',
+    POD_NAMESPACE: 'orchard-pod',
+    ORCHARD_NAMESPACE: 'legacy'
+  });
+  assert.equal(chart.runtimeClass, 'kata');
+  assert.equal(chart.serverNamespace, 'orchard-server');
+  assert.equal((builderManifests(chart) as any[])[2].spec.template.spec.runtimeClassName, 'kata');
+  const pod = readSettings(values() as any, {
+    POD_NAMESPACE: 'orchard-pod',
+    ORCHARD_NAMESPACE: 'legacy'
+  });
+  assert.equal(pod.serverNamespace, 'orchard-pod');
+  const unsandboxed = readSettings(values() as any, {});
+  assert.equal(unsandboxed.runtimeClass, '');
+  assert.equal(unsandboxed.serverNamespace, 'orchard');
+  assert.equal(
+    (builderManifests(unsandboxed) as any[])[2].spec.template.spec.runtimeClassName,
+    undefined
+  );
+  const overridden = readSettings(
+    fakeSettings({ runtimeClass: 'custom' }, { enabled: true }) as any,
+    { BUILDER_RUNTIME_CLASS: 'kata' }
+  );
+  assert.equal(overridden.runtimeClass, 'custom');
+  const disabled = readSettings(fakeSettings({ runtimeClass: '' }, { enabled: true }) as any, {
+    BUILDER_RUNTIME_CLASS: 'kata'
+  });
+  assert.equal(disabled.runtimeClass, '');
 });
 
 test('the builder objects carry the image, token secret and concurrency', () => {
@@ -178,6 +332,7 @@ test('the handler declines as unavailable when disabled or without an endpoint, 
       clientFor: () => registry as any,
       sessions: new MemorySessions(),
       index: new MemoryIndex(),
+      argHmacKey: async () => 'test-instance-key',
       retryDelayMs: 1
     });
   await assert.rejects(
@@ -196,7 +351,7 @@ test('the handler declines as unavailable when disabled or without an endpoint, 
 test('B4: the builder pods are network-isolated and sandboxed, and the policy selects the pods the Deployment creates', () => {
   const s = readSettings(
     fakeSettings({ image: 'builder:9', authToken: 'tok' }, { enabled: true }) as any,
-    { POD_NAMESPACE: 'orchard-prod' }
+    { POD_NAMESPACE: 'orchard-prod', BUILDER_RUNTIME_CLASS: 'kata' }
   );
   const [, policy, deployment] = builderManifests(s) as any[];
   const labels = deployment.spec.template.metadata.labels;

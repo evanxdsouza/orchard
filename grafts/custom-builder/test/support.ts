@@ -19,7 +19,9 @@ export const settings: BuilderSettings = {
   buildTimeoutMs: 60_000,
   stageTimeoutMs: 30_000,
   pushTimeoutMs: 30_000,
-  platform: null
+  platform: null,
+  runtimeClass: '',
+  serverNamespace: 'orchard'
 };
 
 export function fakeContext(over: Partial<BuildContext> = {}) {

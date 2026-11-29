@@ -19,8 +19,6 @@ export interface BuilderSettings {
   pushTimeoutMs: number;
   platform: string | null;
   runtimeClass: string;
-  registryNamespace: string;
-  registryPort: number;
   serverNamespace: string;
 }
 
@@ -62,9 +60,7 @@ export function readSettings(
     stageTimeoutMs: positive(values.stageTimeout, 1200) * 1000,
     pushTimeoutMs: positive(values.pushTimeout, 300) * 1000,
     platform: text(values.platform) || null,
-    runtimeClass: (values.runtimeClass ?? 'kata').trim(),
-    registryNamespace: text(values.registryNamespace) || 'orchard',
-    registryPort: Math.floor(positive(values.registryPort, 5000)),
-    serverNamespace: env.POD_NAMESPACE || env.ORCHARD_NAMESPACE || 'orchard'
+    runtimeClass: (values.runtimeClass ?? env.BUILDER_RUNTIME_CLASS ?? '').trim(),
+    serverNamespace: env.ORCHARD_SERVER_NAMESPACE || env.POD_NAMESPACE || 'orchard'
   };
 }

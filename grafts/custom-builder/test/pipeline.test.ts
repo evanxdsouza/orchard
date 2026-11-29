@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
 import { CustomBuilderUnavailableError } from '@orchardlabs/graft-sdk/server';
 import { parseBuildkitLogs } from '../../../apps/frontend/src/lib/utils/buildkitParser';
 import { BackendUnavailableError, TransientStageError } from '../server/src/backend';
 import { StageCache } from '../server/src/cache';
-import { runPipeline } from '../server/src/pipeline';
+import { parseDockerfile, planStages } from '../server/src/dockerfile';
+import { runPipeline, stageKey, type StageKeyInput } from '../server/src/pipeline';
 import {
   FakeBackend,
   FakeRegistry,
@@ -14,7 +16,11 @@ import {
   settings
 } from './support';
 
-function rig(over: Partial<typeof settings> = {}, dockerfile?: string) {
+function rig(
+  over: Partial<typeof settings> = {},
+  dockerfile?: string,
+  instanceKey = 'test-instance-key'
+) {
   const backend = new FakeBackend(dockerfile);
   const registry = new FakeRegistry();
   const index = new MemoryIndex();
@@ -33,6 +39,7 @@ function rig(over: Partial<typeof settings> = {}, dockerfile?: string) {
       registry: registry as any,
       sessions,
       settings: merged,
+      argHmacKey: async () => instanceKey,
       retryDelayMs: 1
     });
   return { backend, registry, index, sessions, cache, run };
@@ -305,7 +312,7 @@ test('B3: cache lookups carry the stage signal so a cancel reaches them', async 
   assert.ok(registry.headSignals.every((s) => s instanceof AbortSignal));
 });
 
-test('secret build args stay out of cache tags and are hashed with a scoped HMAC', async () => {
+test('secret build args enter stage keys only as scoped HMAC digests', async () => {
   const df = 'FROM alpine AS a\nARG TOKEN\nARG PUBLIC\nRUN echo\n';
   const { backend, run } = rig({}, df);
   const withArgs = (token: string) => {
@@ -314,14 +321,46 @@ test('secret build args stay out of cache tags and are hashed with a scoped HMAC
     c.ctx.config.secretEnvKeys = ['TOKEN'];
     return c;
   };
-  await run(withArgs('s3cret'));
+  const firstContext = withArgs('s3cret');
+  await run(firstContext);
   const first = backend.calls[0];
-  assert.ok(!first.cacheTag.includes('s3cret'));
+  const scopedKey = createHmac('sha256', 'test-instance-key').update('tenant-a').digest();
+  const input: Omit<StageKeyInput, 'args'> = {
+    scope: 'tenant-a',
+    baseKey: null,
+    depKeys: [],
+    contextHash: null,
+    platform: null
+  };
+  const stage = planStages(parseDockerfile(df, firstContext.ctx.config.envVars).stages, null)[0];
+  const hashed = createHmac('sha256', scopedKey).update('s3cret').digest('hex');
+  assert.equal(first.key, stageKey(stage, { ...input, args: { PUBLIC: 'p', TOKEN: hashed } }));
+  assert.notEqual(first.key, stageKey(stage, { ...input, args: { PUBLIC: 'p', TOKEN: 's3cret' } }));
   backend.calls = [];
   await run(withArgs('s3cret'));
   assert.equal(backend.calls.length, 0);
   await run(withArgs('rotated'));
   assert.equal(backend.calls.length, 1);
+});
+
+test('secret arg cache keys ignore registry password rotation and require the instance key', async () => {
+  const df = 'FROM alpine AS a\nARG TOKEN\nRUN echo\n';
+  const withArgs = (password: string) => {
+    const c = fakeContext();
+    c.ctx.registry.password = password;
+    c.ctx.config.envVars = { TOKEN: 's3cret' };
+    c.ctx.config.secretEnvKeys = ['TOKEN'];
+    return c;
+  };
+  const stable = rig({}, df, 'instance-a');
+  await stable.run(withArgs(''));
+  const originalKey = stable.backend.calls[0].key;
+  stable.backend.calls = [];
+  await stable.run(withArgs('rotated-registry-password'));
+  assert.equal(stable.backend.calls.length, 0);
+  const other = rig({}, df, 'instance-b');
+  await other.run(withArgs(''));
+  assert.notEqual(other.backend.calls[0].key, originalKey);
 });
 
 test('prepare receives exactly the non-secret env keys to inject as ARGs', async () => {
