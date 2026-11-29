@@ -54,6 +54,7 @@ jobs:
               - 'packages/health/**'
               - 'packages/graft-sdk/**'
               - 'grafts/**'
+              - 'apps/frontend/src/lib/utils/buildkitParser.ts'
               - 'install/**'
               - 'infra/charts/**'
               - 'scripts/typecheck.mjs'
@@ -304,6 +305,8 @@ jobs:
         run: pnpm --filter @grafts/greenhouse test
       - name: Forum graft tests
         run: pnpm --filter @grafts/forum test
+      - name: Custom builder graft tests
+        run: pnpm --filter @grafts/custom-builder test
 
   e2e:
     needs: changes
