@@ -27,6 +27,8 @@ jobs:
       r2_proxy_v: ${{ steps.rp1.outputs['apps/r2-proxy--version'] || steps.rp2.outputs['apps/r2-proxy--version'] || steps.rp3.outputs['apps/r2-proxy--version'] }}
       fc_builder: ${{ steps.rp1.outputs['apps/fc-builder--release_created'] || steps.rp2.outputs['apps/fc-builder--release_created'] || steps.rp3.outputs['apps/fc-builder--release_created'] }}
       fc_builder_v: ${{ steps.rp1.outputs['apps/fc-builder--version'] || steps.rp2.outputs['apps/fc-builder--version'] || steps.rp3.outputs['apps/fc-builder--version'] }}
+      custom_builder: ${{ steps.rp1.outputs['grafts/custom-builder--release_created'] || steps.rp2.outputs['grafts/custom-builder--release_created'] || steps.rp3.outputs['grafts/custom-builder--release_created'] }}
+      custom_builder_v: ${{ steps.rp1.outputs['grafts/custom-builder--version'] || steps.rp2.outputs['grafts/custom-builder--version'] || steps.rp3.outputs['grafts/custom-builder--version'] }}
       registry: ${{ steps.rp1.outputs['apps/registry--release_created'] || steps.rp2.outputs['apps/registry--release_created'] || steps.rp3.outputs['apps/registry--release_created'] }}
       registry_v: ${{ steps.rp1.outputs['apps/registry--version'] || steps.rp2.outputs['apps/registry--version'] || steps.rp3.outputs['apps/registry--version'] }}
       gateway: ${{ steps.rp1.outputs['apps/gateway--release_created'] || steps.rp2.outputs['apps/gateway--release_created'] || steps.rp3.outputs['apps/gateway--release_created'] }}
@@ -154,6 +156,24 @@ jobs:
       dockerfile: apps/fc-builder/Dockerfile
       context: apps/fc-builder
       version: ${{ needs.release-please.outputs.fc_builder_v }}
+
+  image-custom-builder:
+    needs: release-please
+    if: needs.release-please.outputs.custom_builder == 'true'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/_image.yml
+    secrets: inherit
+    with:
+      service: custom-builder-service
+      dockerfile: grafts/custom-builder/service/Dockerfile
+      context: grafts/custom-builder/service
+      version: ${{ needs.release-please.outputs.custom_builder_v }}
+      latest: true
+      prebuild: pnpm --filter @grafts/custom-builder build:service
 
   image-registry:
     needs: release-please

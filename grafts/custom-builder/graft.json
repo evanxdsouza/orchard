@@ -46,7 +46,8 @@
           "key": "image",
           "type": "string",
           "label": "Builder service image",
-          "help": "Image of the builder service Deployment. Required in deployment mode."
+          "help": "Published multi-arch builder service image. Each graft release also publishes a tag matching the graft version.",
+          "default": "ghcr.io/hackclub/orchard/custom-builder-service:latest"
         },
         {
           "key": "namespace",
