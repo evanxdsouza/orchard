@@ -22,6 +22,7 @@ export const GRAFT_CAPABILITIES = [
   'flags',
   'metrics',
   'storage',
+  'build',
   'mcp'
 ] as const;
 

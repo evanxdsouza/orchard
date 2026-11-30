@@ -1,0 +1,143 @@
+{
+  "id": "custom-builder",
+  "name": "Custom Builder",
+  "version": "0.1.0",
+  "publisher": "orchard",
+  "description": "A fast image builder with parallel stage fan-out and a content-addressed layer cache in the cluster registry.",
+  "engines": {
+    "platform": ">=2.98.0 <3",
+    "sdk": "^1.0.0"
+  },
+  "capabilities": [
+    "db",
+    "settings",
+    "kube.read",
+    "kube.apply",
+    "build"
+  ],
+  "database": {
+    "coreReads": {}
+  },
+  "settings": [
+    {
+      "id": "custom-builder",
+      "title": "Custom builder",
+      "description": "Builds images with parallel stages and a registry-backed layer cache. Builds fall back to the standard builder when it is unavailable.",
+      "fields": [
+        {
+          "key": "enabled",
+          "type": "boolean",
+          "label": "Enabled",
+          "help": "Route every dockerfile build through the custom builder.",
+          "default": false
+        },
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "Mode",
+          "help": "deployment runs the builder service in the cluster; external uses the endpoint below.",
+          "options": [
+            "deployment",
+            "external"
+          ],
+          "default": "deployment"
+        },
+        {
+          "key": "image",
+          "type": "string",
+          "label": "Builder service image",
+          "help": "Published multi-arch builder service image. Each graft release also publishes a tag matching the graft version.",
+          "default": "ghcr.io/hackclub/orchard/custom-builder-service:latest"
+        },
+        {
+          "key": "namespace",
+          "type": "string",
+          "label": "Builder namespace",
+          "help": "Namespace the Deployment runs in. Defaults to the builders namespace.",
+          "default": "orchard-builders"
+        },
+        {
+          "key": "endpoint",
+          "type": "string",
+          "label": "Endpoint",
+          "help": "Base URL of the builder service. Required in external mode; derived in deployment mode."
+        },
+        {
+          "key": "authToken",
+          "type": "secret",
+          "label": "Service token",
+          "help": "Bearer token the builder service expects. Required in deployment mode: without it the builder is not registered."
+        },
+        {
+          "key": "concurrency",
+          "type": "number",
+          "label": "Parallel stages",
+          "help": "Maximum stages built at the same time.",
+          "default": 4
+        },
+        {
+          "key": "cacheRepo",
+          "type": "string",
+          "label": "Cache repository",
+          "help": "Registry repository for cached stages. Defaults to <registry project>/custom-builder-cache."
+        },
+        {
+          "key": "cacheSizeLimit",
+          "type": "number",
+          "label": "Cache size limit (GB)",
+          "help": "Eviction bound on the cache index, least recently used first. The registry's own garbage collection reclaims the disk.",
+          "default": 20
+        },
+        {
+          "key": "cacheTtl",
+          "type": "number",
+          "label": "Cache TTL (days)",
+          "help": "Cached stages older than this are evicted however recently they were used; it bounds stale base images such as FROM node:20.",
+          "default": 14
+        },
+        {
+          "key": "fallback",
+          "type": "select",
+          "label": "Fallback",
+          "help": "on-unavailable builds with the standard builder when this one is down; never fails the build instead.",
+          "options": [
+            "on-unavailable",
+            "never"
+          ],
+          "default": "on-unavailable"
+        },
+        {
+          "key": "buildTimeout",
+          "type": "number",
+          "label": "Build timeout (seconds)",
+          "default": 1800
+        },
+        {
+          "key": "stageTimeout",
+          "type": "number",
+          "label": "Stage timeout (seconds)",
+          "default": 1200
+        },
+        {
+          "key": "pushTimeout",
+          "type": "number",
+          "label": "Push timeout (seconds)",
+          "default": 300
+        },
+        {
+          "key": "platform",
+          "type": "string",
+          "label": "Platform",
+          "help": "Pinned build platform such as linux/arm64. Empty means the builder's own platform."
+        },
+        {
+          "key": "runtimeClass",
+          "type": "string",
+          "label": "Runtime class",
+          "help": "RuntimeClass the builder pods run under. Defaults to BUILDER_RUNTIME_CLASS, which the chart sets when builderSandbox is enabled; empty runs on the node runtime.",
+          "default": ""
+        }
+      ]
+    }
+  ]
+}

@@ -129,6 +129,7 @@
     "test:env-bounds": "tsx --test test/env-value-bounds.test.ts",
     "test:exec": "tsx --test test/exec-protocol.test.ts test/exec-sessions.test.ts test/exec-screen.test.ts test/exec-session-engine.test.ts",
     "test:grafts": "tsx --test test/grafts.test.ts",
+    "test:custom-builder": "tsx --test test/custom-builder.test.ts",
     "test:rollout": "tsx --test test/rollout-phase.test.ts test/rollout-status.test.ts",
     "test:build-log-stream": "tsx --test test/build-log-stream.test.ts",
     "test:secrets": "tsx --test test/build-secrets.test.ts test/env-default-secret.test.ts test/job-step-secrets.test.ts test/secret-redaction.test.ts",

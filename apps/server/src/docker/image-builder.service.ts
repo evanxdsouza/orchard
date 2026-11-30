@@ -95,6 +95,12 @@ import {
   FirecrackerClient
 } from './fc/fc-client';
 import {
+  customBuilders,
+  isCustomBuilderUnavailable,
+  type CustomBuildContext,
+  type CustomBuildPhase
+} from './custom-builder';
+import {
   dockerConfigJson,
   hasRegistryAuths,
   mergeRegistryAuths,
@@ -157,6 +163,7 @@ interface BuildJobOptions {
   // Set only by buildAndPush's own retry after a Kata sandbox start fault, so
   // an unlucky pod gets a second attempt and a broken node still fails fast.
   sandboxRetried?: boolean;
+  customBuilderDeclined?: boolean;
   builder?: 'kubernetes' | 'depot' | 'firecracker';
 }
 
@@ -243,6 +250,8 @@ export class ImageBuilderService {
   private buildkitPushDetected = new Set<string>();
 
   private buildSecretValues = new Map<string, string[]>();
+
+  private customBuildAborts = new Map<string, Set<AbortController>>();
 
   private buildkitBuildingDetected = new Set<string>();
 
@@ -3757,6 +3766,7 @@ fi
   }
 
   async cancelBuildJobsByDeploymentId(deploymentId: string): Promise<void> {
+    for (const abort of this.customBuildAborts.get(deploymentId) ?? []) abort.abort();
     this.ensureKubeConfig();
     const batchApi = this.kc!.makeApiClient(k8s.BatchV1Api);
     const coreApi = this.kc!.makeApiClient(k8s.CoreV1Api);
@@ -3922,7 +3932,7 @@ fi
       envVarsCount: Object.keys(options.envVars || {}).length
     });
 
-    let firecrackerFailure = false;
+    let alternateBuilderFailure = false;
     try {
       await this.appendLog(
         deploymentId,
@@ -3935,7 +3945,7 @@ fi
           return await this.buildWithFirecracker(options);
         } catch (error) {
           if (!(error instanceof FcUnavailableError)) {
-            firecrackerFailure = true;
+            alternateBuilderFailure = true;
             throw error;
           }
           console.warn(
@@ -3954,6 +3964,24 @@ fi
               })
               .catch(() => {});
           }
+        }
+      }
+
+      if (!options.buildWithDepot && !options.customBuilderDeclined) {
+        try {
+          const customImage = await this.buildWithCustomBuilder(options);
+          if (customImage) return customImage;
+        } catch (error) {
+          if (!isCustomBuilderUnavailable(error)) {
+            alternateBuilderFailure = true;
+            throw error;
+          }
+          console.warn(`[ImageBuilder] Custom builder unavailable, falling back: ${error.message}`);
+          await this.appendLog(
+            deploymentId,
+            'The custom builder is unavailable right now, using the standard builder.',
+            'WARNING'
+          );
         }
       }
 
@@ -3997,7 +4025,7 @@ fi
       // built. Nothing ran, so there is nothing to report to the user beyond
       // a second attempt.
       if (
-        !firecrackerFailure &&
+        !alternateBuilderFailure &&
         !options.sandboxRetried &&
         isSandboxStartFault(error?.message ?? '')
       ) {
@@ -4008,11 +4036,15 @@ fi
           deploymentId,
           'The build sandbox failed to start. Retrying the build.'
         ).catch(() => {});
-        return this.buildAndPush({ ...options, sandboxRetried: true });
+        return this.buildAndPush({
+          ...options,
+          sandboxRetried: true,
+          customBuilderDeclined: true
+        });
       }
 
       if (
-        !firecrackerFailure &&
+        !alternateBuilderFailure &&
         !options.disableSharedCache &&
         this.localCacheEnabled &&
         this.localCachePvc
@@ -4046,7 +4078,11 @@ fi
             deploymentId,
             'The shared build cache is unavailable. Retrying the build without it.'
           ).catch(() => {});
-          return this.buildAndPush({ ...options, disableSharedCache: true });
+          return this.buildAndPush({
+            ...options,
+            disableSharedCache: true,
+            customBuilderDeclined: true
+          });
         }
       }
 
@@ -4093,6 +4129,140 @@ fi
 
       throw error;
     }
+  }
+
+  private async buildWithCustomBuilder(options: BuildJobOptions): Promise<string | null> {
+    const handler = customBuilders.current();
+    if (!handler) return null;
+    const { deploymentId } = options;
+    const ctx = await this.customBuildContext(options);
+    const key = deploymentId ?? ctx.buildId;
+    const abort = new AbortController();
+    const running = this.customBuildAborts.get(key) ?? new Set<AbortController>();
+    running.add(abort);
+    this.customBuildAborts.set(key, running);
+    const context: CustomBuildContext = {
+      ...ctx,
+      signal: abort.signal,
+      appendLog: (message, level = 'INFO') => this.appendLog(deploymentId, message, level),
+      updateStatus: (update) => this.setCustomBuildPhase(deploymentId, update.phase)
+    };
+    try {
+      await this.appendLog(deploymentId, 'Building with the custom builder');
+      if (deploymentId) {
+        const meta = JSON.stringify({ __image: ctx.image.pullRef });
+        await this.prisma.$executeRaw`
+          UPDATE "deployments"
+          SET "build_step_timestamps" = COALESCE("build_step_timestamps", '{}'::jsonb) || ${meta}::jsonb
+          WHERE "id" = ${deploymentId}::uuid
+        `.catch(() => {});
+      }
+      const pulled = await handler.tryBuild(context);
+      if (pulled !== ctx.image.pullRef) {
+        throw new BadRequestException(
+          `Build failed: the custom builder pushed ${String(pulled)} instead of ${ctx.image.pullRef}`
+        );
+      }
+      console.log(`[ImageBuilder] Build completed successfully: ${pulled}`);
+      const imageRef = pulled.split('/').slice(-1)[0] || pulled;
+      this.appendLog(deploymentId, `Build and push completed successfully.`).catch(() => {});
+      this.appendLog(deploymentId, `Image: ${imageRef}`).catch(() => {});
+      this.emitBuildChanged(deploymentId).catch(() => {});
+      return pulled;
+    } finally {
+      abort.abort();
+      running.delete(abort);
+      if (running.size === 0 && this.customBuildAborts.get(key) === running) {
+        this.customBuildAborts.delete(key);
+      }
+    }
+  }
+
+  private async setCustomBuildPhase(
+    deploymentId: string | undefined,
+    phase: CustomBuildPhase
+  ): Promise<void> {
+    if (!deploymentId) return;
+    if (phase === 'cloning') await this.markCloning(deploymentId);
+    else await this.setBuildStep(deploymentId, phase);
+    this.emitBuildChanged(deploymentId).catch(() => {});
+  }
+
+  private async customBuildContext(
+    options: BuildJobOptions
+  ): Promise<Omit<CustomBuildContext, 'signal' | 'appendLog' | 'updateStatus'>> {
+    const {
+      repoUrl,
+      branch,
+      dockerfilePath,
+      imageName,
+      tag = 'latest',
+      deploymentId,
+      accessToken,
+      target,
+      buildFromRoot = false,
+      buildType = 'dockerfile',
+      rootDirectory,
+      envVars: requestedEnvVars = {},
+      secretEnvKeys = [],
+      cacheTenantKey,
+      localContextUrl
+    } = options;
+    assertSafeBuildInputs({ branch, dockerfilePath, target });
+
+    let appPullAuths: RegistryAuths = {};
+    try {
+      appPullAuths = this.registryCredentials
+        ? await this.registryCredentials.buildAuths(deploymentId, requestedEnvVars)
+        : pullAuthsFromEnv(requestedEnvVars);
+    } catch (error) {
+      if (error instanceof PullAuthError) throw new BadRequestException(error.message);
+      throw error;
+    }
+    const envVars = buildSafeEnv(requestedEnvVars);
+    for (const key of Object.keys(envVars)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+        throw new BadRequestException(`Invalid environment variable key: ${key}`);
+      }
+    }
+
+    const parsedRepo = localContextUrl ? null : parseRepoUrl(repoUrl);
+    if (!localContextUrl && !parsedRepo) {
+      throw new BadRequestException('Repository URL must be a plain https:// URL');
+    }
+
+    return {
+      buildId: `${(deploymentId ?? imageName).slice(0, 40)}-${crypto.randomBytes(4).toString('hex')}`,
+      deploymentId: deploymentId ?? null,
+      cacheScope: cacheTenantKey || imageName,
+      source: localContextUrl
+        ? { kind: 'context', contextUrl: localContextUrl }
+        : { kind: 'git', cloneUrl: withCloneCredentials(parsedRepo!, accessToken), branch },
+      config: {
+        buildType,
+        dockerfilePath,
+        target: target ?? null,
+        buildFromRoot,
+        rootDirectory: rootDirectory ?? null,
+        envVars,
+        secretEnvKeys
+      },
+      image: {
+        repository: `${this.harborProject}/${imageName}`,
+        tag,
+        pushRef: `${this.harborRegistryPush}/${this.harborProject}/${imageName}:${tag}`,
+        pullRef: `${this.harborRegistryPull}/${this.harborProject}/${imageName}:${tag}`
+      },
+      registry: {
+        pushHost: this.harborRegistryPush,
+        pullHost: this.harborRegistryPull,
+        plainHttp: this.plainHttpRegistries.has(this.harborRegistryPush),
+        project: this.harborProject,
+        username: process.env.HARBOR_USERNAME || 'admin',
+        password: process.env.HARBOR_PASSWORD || '',
+        pullAuths: appPullAuths
+      }
+    };
   }
 
   private static readonly FC_PUSH_HOST = 'fc-registry:5000';

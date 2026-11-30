@@ -51,6 +51,14 @@
       },
       "properties": []
     },
+    "build@1": {
+      "status": "stable",
+      "capability": "build",
+      "methods": {
+        "registerBuilder": 1
+      },
+      "properties": []
+    },
     "context@1": {
       "status": "stable",
       "capability": null,

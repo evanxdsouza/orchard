@@ -10,6 +10,7 @@
   "grafts/greenhouse": "1.5.7",
   "grafts/announcements": "0.4.0",
   "grafts/forum": "1.2.0",
+  "grafts/custom-builder": "0.1.0",
   "packages/graft-sdk": "1.4.1",
   "packages/graft-ui": "1.1.1",
   "infra/images/sandbox": "1.1.1",

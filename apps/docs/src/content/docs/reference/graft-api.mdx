@@ -14,13 +14,14 @@ uses, and `orchardctl graft add` refuses a graft that needs a door this Orchard
 does not have. Inject a door with `@Inject(Doors.<name>)` from
 `@orchardlabs/graft-sdk/server`.
 
-19 doors are available.
+20 doors are available.
 
 | Door | Version | Capability | Status | Members |
 | --- | --- | --- | --- | --- |
 | `Doors.apply` | 1 | `kube.apply` | stable | `enqueue()`, `hasOpenItem()`, `registerHandler()`, `retryForSubject()`, `serverSideApply()` |
 | `Doors.audit` | 1 | `audit` | stable | `log()` |
 | `Doors.auth` | 1 | none | stable | `authenticateTerminalUpgrade()`, `authenticateUpgrade()`, `can()`, `deviceName()`, `getOrgAccess()`, `getProjectAccess()`, `isSuperAdmin()`, `isUnrestrictedSuperAdmin()`, `listVisibleProjectIds()`, `mintDeviceToken()`, `originAllowed()`, `registerOrgScopedDevice()`, `rejectUpgrade()`, `requestContext()`, `require()`, `requireOrgAdmin()`, `requireOrgCanCreateProjects()`, `requireOrgMember()`, `requireOrgOwner()`, `requireProjectEdit()`, `requireProjectView()`, `revokeDeviceSessions()`, `runWithContext()`, `validateSession()` |
+| `Doors.build` | 1 | `build` | stable | `registerBuilder()` |
 | `Doors.context` | 1 | none | stable | `apiBase`, `id`, `manifest`, `role`, `schema`, `version` |
 | `Doors.db` | 1 | `db` | stable | `role`, `schema`, `pool()`, `query()` |
 | `Doors.events` | 1 | `events` | stable | `emitOrg()`, `stream()` |

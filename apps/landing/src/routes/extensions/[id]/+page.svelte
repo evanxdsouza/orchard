@@ -57,6 +57,12 @@
 			caps.has('http.hostRouting') && 'serves its own hostnames'
 		].filter(Boolean) as string[];
 		if (net.length) rows.push({ title: 'Network', body: `It ${list(net)}.` });
+		if (caps.has('build')) {
+			rows.push({
+				title: 'Your image builds',
+				body: 'It can take over building your apps, and receives the registry push credentials and Git access tokens for each build.'
+			});
+		}
 		const features: [string, string][] = [
 			['users.read', "people's names and emails"],
 			['projects.read', 'apps and environments'],

@@ -23,7 +23,8 @@ export const Doors = {
   rateLimit: door('rateLimit', 1),
   metrics: door('metrics', 1),
   github: door('github', 1),
-  storage: door('storage', 1)
+  storage: door('storage', 1),
+  build: door('build', 1)
 } as const;
 
 export type OrgRole = 'owner' | 'admin' | 'member' | 'guest';
@@ -446,4 +447,71 @@ export interface StorageDoor {
   owns(url: string): boolean;
   upload(file: { data: Uint8Array; contentType: string; extension: string }): Promise<string>;
   delete(url: string): Promise<void>;
+}
+
+export type BuildLogLevel = 'INFO' | 'WARNING' | 'ERROR';
+
+export type BuildPhase = 'cloning' | 'building' | 'pushing';
+
+export type BuildSource =
+  | { kind: 'git'; cloneUrl: string; branch: string }
+  | { kind: 'context'; contextUrl: string };
+
+export interface BuildConfig {
+  buildType: 'dockerfile' | 'railpack';
+  dockerfilePath: string;
+  target: string | null;
+  buildFromRoot: boolean;
+  rootDirectory: string | null;
+  envVars: Record<string, string>;
+  secretEnvKeys: string[];
+}
+
+export interface BuildImage {
+  repository: string;
+  tag: string;
+  pushRef: string;
+  pullRef: string;
+}
+
+export interface BuildRegistry {
+  pushHost: string;
+  pullHost: string;
+  plainHttp: boolean;
+  project: string;
+  username: string;
+  password: string;
+  pullAuths: Record<string, { username: string; password: string; auth: string }>;
+}
+
+export interface BuildContext {
+  readonly buildId: string;
+  readonly deploymentId: string | null;
+  readonly cacheScope: string;
+  readonly source: BuildSource;
+  readonly config: BuildConfig;
+  readonly image: BuildImage;
+  readonly registry: BuildRegistry;
+  readonly signal: AbortSignal;
+  appendLog(message: string, level?: BuildLogLevel): Promise<void>;
+  updateStatus(update: { phase: BuildPhase }): Promise<void>;
+}
+
+export interface BuildHandler {
+  tryBuild(ctx: BuildContext): Promise<string>;
+}
+
+export interface BuildDoor {
+  registerBuilder(handler: BuildHandler): () => void;
+}
+
+export const CUSTOM_BUILDER_UNAVAILABLE = Symbol.for('orchard.graft.build.unavailable');
+
+export class CustomBuilderUnavailableError extends Error {
+  readonly [CUSTOM_BUILDER_UNAVAILABLE] = true;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'CustomBuilderUnavailableError';
+  }
 }

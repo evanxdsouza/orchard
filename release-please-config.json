@@ -72,6 +72,17 @@
         }
       ]
     },
+    "grafts/custom-builder": {
+      "release-type": "node",
+      "component": "custom-builder",
+      "extra-files": [
+        {
+          "type": "json",
+          "path": "graft.json",
+          "jsonpath": "$.version"
+        }
+      ]
+    },
     "grafts/forum": {
       "release-type": "node",
       "component": "forum",
